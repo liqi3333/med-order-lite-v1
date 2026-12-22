@@ -1,5 +1,7 @@
 # Med Order Lite
 
+**当前版本：v10.0.1** · [GitHub Release](https://github.com/liqi3333/med-order-lite-v1/releases/tag/v10.0.1)
+
 `med-order-lite` 是一个本地运行的药物信息管理与候选医嘱生成 Web App。
 
 它面向本地药物知识库维护场景，核心流程：
@@ -19,6 +21,15 @@
 ```
 
 > ⚠️ 本系统只生成候选医嘱模板，不能替代医生判断，不能直接作为处方依据。所有药物信息和医嘱内容必须由医生或药师最终确认。
+
+## 更新日志
+
+### v10.0.1
+
+- **AI 药品搜索增强**：搜索参数由单一 `primaryCategory` 改为多分类数组 `primaryCategories`（OR 匹配，兼容旧字段）；提示词新增症状→一级分类关键词映射（如“骨转移”同时匹配内分泌及代谢、抗肿瘤及免疫调节）；`q` 支持分词模糊匹配，并抽出可测试的 `filterDrugsByParams`，新增 `drug-search.test.ts`。
+- **前端界面刷新**：新增统一 SVG 图标工具 `src/utils/icons.ts`，重构药物库/详情页、导入页、医嘱生成页、导航外壳和药物卡片，更新整体样式与主题色（`#b45309`）；AI 设置弹窗改用图标切换 API Key 可见性。
+- **药物数据更新**：更新地舒单抗注射液 `drug.md` 并重建药物索引（当前共 17 种药物）。
+- **验证**：`npm run typecheck` 通过，`npm test` 99 个测试全部通过。
 
 ## 界面预览
 
@@ -198,7 +209,7 @@ med-order-lite/
 
 ### AI 智能导入
 
-项目内置 AI 模块，支持接入多种 LLM 供应商辅助解析药品说明书：
+项目内置 AI 模块，支持接入多种 LLM 供应商辅助解析药品说明书，并支持自然语言药品搜索（`server/src/modules/ai/drug-search.ts`，多分类 + 关键词分词模糊匹配）：
 
 - OpenAI
 - Anthropic (Claude)
@@ -304,6 +315,7 @@ docs/README-old.md                                   旧版 README 备份
 ```
 仓库地址：https://github.com/liqi3333/med-order-lite-v1
 默认分支：main
+当前版本：v10.0.1（https://github.com/liqi3333/med-order-lite-v1/releases/tag/v10.0.1）
 ```
 
 克隆：

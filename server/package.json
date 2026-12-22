@@ -1,6 +1,6 @@
 {
   "name": "med-order-lite-api",
-  "version": "9.4.1",
+  "version": "10.0.1",
   "description": "Lite backend API for drug information import, local markdown drug library, and candidate order generation.",
   "type": "module",
   "private": true,
