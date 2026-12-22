@@ -5,6 +5,7 @@
   "status": "approved",
   "names": {
     "generic_cn": "地舒单抗注射液",
+    "generic_en": "Denosumab",
     "brand_names": [],
     "aliases": []
   },
@@ -12,6 +13,7 @@
     "system": "western_medicine",
     "primary_category": "endocrine_and_metabolism",
     "secondary_category": "osteoporosis_drugs",
+    "pharmacologic_class": "RANK配体抑制剂",
     "prescription_type": "prescription"
   },
   "forms": [
@@ -20,16 +22,18 @@
       "strength": "60mg",
       "route": "subcutaneous",
       "package_unit": "bottle",
-      "manufacturer": "齐鲁制药"
+      "manufacturer": "齐鲁制药",
+      "approval_number": "国药准字S20220033"
     }
   ],
   "risk_tags": [],
   "sources": [
     {
-      "source_id": "source-drug-地舒单抗注射液-1779696542252",
-      "source_type": "manual_entry",
+      "source_id": "source-drug-地舒单抗注射液-1782978879807",
+      "source_type": "package_insert",
       "title": "地舒单抗注射液 说明书",
-      "imported_at": "2026-05-25T08:09:02.251Z",
+      "url": "",
+      "imported_at": "2026-07-02T07:54:39.803Z",
       "imported_by": "web-user",
       "revision_date": "2022 年 11 月 08 日。原说明书未单独标注“说明书修订日期”。"
     }
@@ -38,10 +42,10 @@
     "review_status": "approved",
     "lifecycle": "active",
     "created_by": "web-user",
-    "updated_at": "2026-05-25",
-    "version": 2,
+    "updated_at": "2026-07-02",
+    "version": 5,
     "reviewed_by": "web-user",
-    "reviewed_at": "2026-05-25"
+    "reviewed_at": "2026-07-02"
   }
 }
 ---
@@ -68,11 +72,6 @@
 
 本品推荐剂量为 60 mg，单次皮下注射，每 6 个月给药一次。注射部位为大腿、腹部或上臂部。
 患者必须充分补充钙和维生素 D。
-尚未确定接受骨质疏松症抗骨吸收治疗（包括地舒单抗和双膦酸盐）的最佳总治疗时间。应基于个体患者的风险获益比，定期评估是否需要继续治疗，尤其是接受 5 年及以上治疗后。
-肾功能损害患者不需要调整剂量，但需结合低钙血症风险进行钙监测。
-尚未在肝功能损害患者中研究地舒单抗的安全性和有效性。
-老年患者（年龄 ≥65 岁）不需要调整剂量。
-给药途径为皮下给药，应由医务人员实施。给药前应检查溶液；如含有颗粒、浑浊或变色，请勿注射。本品禁止摇晃。为避免注射部位不适，应在注射前使预充式注射器达到室温（最高 25°C），并缓慢注射。应注射预充式注射器中的全部药液。未使用药品或废弃物应按当地规定处理。由于未开展相容性研究，本品禁止与其他药品混合。
 
 ## 禁忌
 
@@ -140,6 +139,12 @@
 
 ## 特殊人群
 
+## 特殊人群
+
+## 特殊人群
+
+## 特殊人群
+
 ### 妊娠
 
 尚无孕妇使用地舒单抗的数据或数据尚不充分。孕妇和有生育能力且未进行避孕的女性禁用本品。动物研究表明地舒单抗具有生殖毒性。建议女性患者避免在接受本品治疗期间及治疗结束后至少 5 个月内怀孕。由于单克隆抗体透过胎盘转运会随着妊娠进展逐渐增加，妊娠晚期的量最大，因此本品的任何效应可能在妊娠中期和晚期更大。
@@ -183,4 +188,16 @@
 ## 来源与审核
 
 - manual_entry：地舒单抗注射液 说明书
+
+## 来源与审核
+
+- package_insert：地舒单抗注射液 说明书
+
+## 来源与审核
+
+- package_insert：地舒单抗注射液 说明书
+
+## 来源与审核
+
+- package_insert：地舒单抗注射液 说明书
 

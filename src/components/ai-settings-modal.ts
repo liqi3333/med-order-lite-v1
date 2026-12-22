@@ -1,19 +1,41 @@
 import {
-  getAIConfig, getAIProviders, updateAIConfig, resetAIConfig,
-  listProfiles, createProfile, updateProfile, deleteProfile, activateProfile, deactivateAll, testAIConnection,
-  type ProviderInfo, type AIProfile, type AIProfileSummary,
+  getAIConfig,
+  getAIProviders,
+  resetAIConfig,
+  listProfiles,
+  createProfile,
+  updateProfile,
+  deleteProfile,
+  activateProfile,
+  deactivateAll,
+  testAIConnection,
+  type ProviderInfo,
+  type AIProfile,
+  type AIProfileSummary,
 } from "../api/ai-api.js";
 import { escapeHtml } from "../utils/html.js";
+import { icons } from "../utils/icons.js";
 import { showToast } from "../utils/toast.js";
 import { state } from "../state.js";
 
 let modalEl: HTMLDivElement | null = null;
 let listenerAttached = false;
+let escHandler: ((e: KeyboardEvent) => void) | null = null;
 let editingProfileId: string | null = null;
 let loadedProfiles: AIProfile[] = [];
 
 function escapeAttr(value: string): string {
   return value.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function syncNavAIButton(enabled: boolean, model: string): void {
+  const btn = document.querySelector<HTMLSpanElement>("#open-ai-settings .nav-action-text");
+  if (btn) btn.textContent = enabled && model ? model : "模型设置";
+  const dot = document.querySelector<HTMLSpanElement>("#nav-ai-dot");
+  if (dot) {
+    dot.classList.toggle("approved", Boolean(enabled && model));
+    dot.classList.toggle("muted", !(enabled && model));
+  }
 }
 
 async function refreshAIState(): Promise<void> {
@@ -22,9 +44,10 @@ async function refreshAIState(): Promise<void> {
     state.aiModel = cfg.model;
     state.aiProvider = cfg.provider;
     state.aiEnabled = cfg.enabled;
-    const btn = document.querySelector<HTMLSpanElement>("#open-ai-settings .nav-action-text");
-    if (btn) btn.textContent = cfg.enabled && cfg.model ? cfg.model : "模型";
-  } catch { /* ignore */ }
+    syncNavAIButton(cfg.enabled, cfg.model);
+  } catch {
+    /* ignore */
+  }
 }
 
 export function wireAISettingsButton(): void {
@@ -34,12 +57,10 @@ export function wireAISettingsButton(): void {
     const target = e.target as HTMLElement;
     if (target.id === "open-ai-settings" || target.closest("#open-ai-settings")) {
       e.preventDefault();
-      openModal();
+      void openModal();
     }
   });
 }
-
-// ── Provider name map ──────────────────────────────────────────────────────
 
 const PROVIDER_NAMES: Record<string, string> = {
   openai: "OpenAI",
@@ -53,21 +74,24 @@ function providerName(id: string): string {
   return PROVIDER_NAMES[id] || id;
 }
 
-// ── Open modal ─────────────────────────────────────────────────────────────
-
 async function openModal(): Promise<void> {
   closeModal();
 
   let config = null;
   let providersResp: { providers: ProviderInfo[]; current: string } = { providers: [], current: "openai" };
-  let profilesResp: { profiles: AIProfileSummary[]; activeProfileId: string | null } = { profiles: [], activeProfileId: null };
+  let profilesResp: { profiles: AIProfileSummary[]; activeProfileId: string | null } = {
+    profiles: [],
+    activeProfileId: null,
+  };
   try {
     [config, providersResp, profilesResp] = await Promise.all([
       getAIConfig(),
       getAIProviders(),
       listProfiles(),
     ]);
-  } catch { /* use defaults */ }
+  } catch {
+    /* use defaults */
+  }
 
   const providers = providersResp.providers || [];
   const profiles = profilesResp.profiles || [];
@@ -75,7 +99,6 @@ async function openModal(): Promise<void> {
   editingProfileId = null;
   loadedProfiles = await loadFullProfiles();
 
-  // If there are profiles and an active one, load it as edit data
   let editData = config;
   if (profiles.length > 0 && activeId) {
     const activeProfile = loadedProfiles.find((p) => p.id === activeId);
@@ -89,7 +112,7 @@ async function openModal(): Promise<void> {
         temperature: activeProfile.temperature,
         max_tokens: activeProfile.max_tokens,
         enabled: true,
-        profiles: profiles,
+        profiles,
         activeProfileId: activeId,
       };
       editingProfileId = activeId;
@@ -100,73 +123,92 @@ async function openModal(): Promise<void> {
   const currentProviderData = providers.find((p) => p.id === currentProvider);
   const currentModels = currentProviderData?.models || [];
   const isOffline = !activeId;
+  const initialModel = editData?.model || currentProviderData?.defaultModel || "";
 
   modalEl = document.createElement("div");
   modalEl.className = "ai-modal-overlay";
   modalEl.innerHTML = `
-    <div class="ai-modal">
+    <div class="ai-modal" role="dialog" aria-modal="true" aria-labelledby="ai-modal-title">
       <div class="ai-modal-header">
-        <h3>模型设置</h3>
-        <button class="ai-modal-close" id="ai-settings-close">&times;</button>
+        <h3 id="ai-modal-title">模型设置</h3>
+        <button class="ai-modal-close" id="ai-settings-close" type="button" aria-label="关闭">${icons.x(18)}</button>
       </div>
       <div class="ai-modal-body">
         <div class="ai-profile-bar">
-          <select id="ai-profile-select" class="select">
-            <option value="offline" ${isOffline ? "selected" : ""}>📴 离线（禁用 AI）</option>
+          <select id="ai-profile-select" class="select" aria-label="选择模型配置">
+            <option value="offline" ${isOffline ? "selected" : ""}>离线（禁用 AI）</option>
             ${profiles.map((p) => `<option value="${escapeAttr(p.id)}" ${p.id === editingProfileId ? "selected" : ""}>${escapeHtml(p.name)} — ${escapeHtml(providerName(p.provider))} / ${escapeHtml(p.model)}</option>`).join("")}
           </select>
-          <button id="ai-profile-new" class="btn btn-ghost btn-sm" type="button">+ 新建</button>
-          <button id="ai-profile-delete" class="btn btn-ghost btn-sm" type="button" ${!editingProfileId ? "disabled" : ""}>删除</button>
-          <button id="ai-profile-detail" class="btn btn-ghost btn-sm" type="button" ${!editingProfileId ? "disabled" : ""}>ℹ️</button>
+          <button id="ai-profile-new" class="btn btn-ghost btn-icon" type="button" title="新建配置">${icons.plus(15)}</button>
+          <button id="ai-profile-detail" class="btn btn-ghost btn-icon" type="button" title="查看详情" ${!editingProfileId ? "disabled" : ""}>${icons.info(15)}</button>
+          <button id="ai-profile-delete" class="btn btn-danger-ghost btn-icon" type="button" title="删除配置" ${!editingProfileId ? "disabled" : ""}>${icons.trash(15)}</button>
         </div>
+
         <div id="ai-profile-detail-panel" class="ai-detail-panel" style="display:none;"></div>
+
         <div class="ai-field">
-          <label>配置名称 <span class="required">*</span></label>
-          <input id="ai-profile-name" class="input" value="${escapeAttr(getProfileName(profiles, editingProfileId))}" placeholder="如：GPT-4o、DeepSeek 本地" />
+          <label for="ai-profile-name">配置名称 <span class="required">*</span></label>
+          <input id="ai-profile-name" class="input" value="${escapeAttr(getProfileName(profiles, editingProfileId))}" placeholder="如：DeepSeek、Gemini Flash" />
         </div>
-        <div class="ai-field">
-          <label>供应商 <span class="required">*</span></label>
-          <select id="ai-provider" class="select">
-            ${providers.map((p) => `<option value="${escapeAttr(p.id)}" ${p.id === currentProvider ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
-          </select>
-        </div>
-        <div class="ai-field">
-          <label>模型名称 <span class="required">*</span></label>
-          <select id="ai-model-select" class="select" ${currentProvider === "openai-compat" ? ' style="display:none"' : ""}>
-            ${currentModels.map((m) => `<option value="${escapeAttr(m.value)}" ${m.value === (editData?.model || currentProviderData?.defaultModel || "") ? "selected" : ""}>${escapeHtml(m.label)}</option>`).join("")}
-          </select>
-          <input id="ai-model-input" class="input" value="${escapeAttr(editData?.model || currentProviderData?.defaultModel || "")}" placeholder="输入模型名称" ${currentProvider !== "openai-compat" ? ' style="display:none"' : ""} />
-        </div>
-        <div class="ai-field">
-          <label>API Key <span class="required">*</span></label>
-          <div class="ai-key-row">
-            <input id="ai-api-key" class="input" type="password" placeholder="${editData?.api_key_set ? "已设置（末位 " + escapeAttr(editData.api_key_suffix || "") + "）" : "输入 API Key"}" autocomplete="off" />
-            <button id="ai-toggle-key" class="btn btn-ghost btn-sm" type="button">显示</button>
+
+        <div class="form-grid" style="margin-bottom:14px;">
+          <div class="ai-field" style="margin-bottom:0;">
+            <label for="ai-provider">供应商 <span class="required">*</span></label>
+            <select id="ai-provider" class="select">
+              ${providers.map((p) => `<option value="${escapeAttr(p.id)}" ${p.id === currentProvider ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="ai-field" style="margin-bottom:0;">
+            <label for="ai-model-select">模型 <span class="required">*</span></label>
+            <select id="ai-model-select" class="select" ${currentProvider === "openai-compat" ? 'style="display:none"' : ""}>
+              ${currentModels.map((m) => `<option value="${escapeAttr(m.value)}" ${m.value === initialModel ? "selected" : ""}>${escapeHtml(m.label)}</option>`).join("")}
+            </select>
+            <input id="ai-model-input" class="input" value="${escapeAttr(initialModel)}" placeholder="输入模型名称" ${currentProvider !== "openai-compat" ? 'style="display:none"' : ""} />
           </div>
         </div>
+
         <div class="ai-field">
-          <label>Base URL${currentProvider === "openai-compat" ? ' <span class="required">*</span>' : "（可选）"}</label>
+          <label for="ai-api-key">API Key <span class="required">*</span></label>
+          <div class="ai-key-row">
+            <input id="ai-api-key" class="input" type="password" placeholder="${editData?.api_key_set ? "已设置（末位 " + escapeAttr(editData.api_key_suffix || "") + "）" : "输入 API Key"}" autocomplete="off" />
+            <button id="ai-toggle-key" class="btn btn-ghost btn-icon" type="button" title="显示/隐藏">${icons.eye(15)}</button>
+          </div>
+        </div>
+
+        <div class="ai-field">
+          <label for="ai-base-url">Base URL${currentProvider === "openai-compat" ? ' <span class="required">*</span>' : "（可选）"}</label>
           <input id="ai-base-url" class="input" value="${escapeAttr(editData?.base_url || currentProviderData?.defaultBaseUrl || "")}" placeholder="留空使用默认" />
         </div>
+
         <div class="ai-field">
-          <label>Temperature: <span id="ai-temp-val">${editData?.temperature ?? 0.3}</span></label>
+          <label for="ai-temperature">Temperature：<strong id="ai-temp-val">${editData?.temperature ?? 0.3}</strong></label>
           <input id="ai-temperature" class="input" type="range" min="0" max="1" step="0.1" value="${editData?.temperature ?? 0.3}" />
         </div>
-        <div class="ai-field ai-actions">
-          <button id="ai-test-connection" class="btn btn-ghost" type="button">测试连接</button>
-          <button id="ai-save-config" class="btn btn-primary" type="button">保存</button>
-          <button id="ai-reset-config" class="btn btn-ghost" type="button">重置为默认</button>
+
+        <div id="ai-test-result" style="min-height:18px; margin-bottom:6px;"></div>
+
+        <div class="ai-actions">
+          <div class="actions">
+            <button id="ai-test-connection" class="btn btn-ghost btn-sm" type="button">测试连接</button>
+            <button id="ai-reset-config" class="btn btn-danger-ghost btn-sm" type="button" title="重置为默认设置">重置</button>
+          </div>
+          <div class="ai-actions-right">
+            <button id="ai-save-config" class="btn btn-primary btn-sm" type="button">保存并启用</button>
+          </div>
         </div>
-        <div id="ai-test-result" style="margin-top:8px;"></div>
       </div>
     </div>
   `;
 
   document.body.appendChild(modalEl);
-  wireModalEvents(providers, profiles);
+  wireModalEvents(providers);
 }
 
 function closeModal(): void {
+  if (escHandler) {
+    document.removeEventListener("keydown", escHandler);
+    escHandler = null;
+  }
   if (modalEl) {
     modalEl.remove();
     modalEl = null;
@@ -192,28 +234,20 @@ async function reloadModal(): Promise<void> {
   await openModal();
 }
 
-// ── Wire events ─────────────────────────────────────────────────────────────
-
-function wireModalEvents(providers: ProviderInfo[], profiles: AIProfileSummary[]): void {
+function wireModalEvents(providers: ProviderInfo[]): void {
   if (!modalEl) return;
 
-  const closeBtn = modalEl.querySelector("#ai-settings-close");
-  if (closeBtn) {
-    closeBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      closeModal();
-    });
-  }
+  modalEl.querySelector("#ai-settings-close")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeModal();
+  });
 
   modalEl.addEventListener("click", (e) => {
     if (e.target === modalEl) closeModal();
   });
 
-  const escHandler = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && modalEl) {
-      closeModal();
-      document.removeEventListener("keydown", escHandler);
-    }
+  escHandler = (e: KeyboardEvent) => {
+    if (e.key === "Escape") closeModal();
   };
   document.addEventListener("keydown", escHandler);
 
@@ -221,53 +255,57 @@ function wireModalEvents(providers: ProviderInfo[], profiles: AIProfileSummary[]
   const modelSelect = modalEl.querySelector<HTMLSelectElement>("#ai-model-select");
   const modelInput = modalEl.querySelector<HTMLInputElement>("#ai-model-input");
   const keyInput = modalEl.querySelector<HTMLInputElement>("#ai-api-key");
+  const baseUrlInput = modalEl.querySelector<HTMLInputElement>("#ai-base-url");
+  const tempSlider = modalEl.querySelector<HTMLInputElement>("#ai-temperature");
+  const tempVal = modalEl.querySelector("#ai-temp-val");
 
-  // ── Provider change ─────────────────────────────────────────────────────
-  providerSelect?.addEventListener("change", () => {
-    const pid = providerSelect.value;
+  function syncProviderModels(pid: string, selectedModel?: string): void {
     const prov = providers.find((p) => p.id === pid);
     const models = prov?.models || [];
     const isCompat = pid === "openai-compat";
-
     if (modelSelect) {
-      modelSelect.innerHTML = models.length > 0
-        ? models.map((m) => `<option value="${escapeAttr(m.value)}">${escapeHtml(m.label)}</option>`).join("")
-        : '<option value="">无可用模型</option>';
+      modelSelect.innerHTML =
+        models.length > 0
+          ? models.map((m) => `<option value="${escapeAttr(m.value)}">${escapeHtml(m.label)}</option>`).join("")
+          : '<option value="">无可用模型</option>';
       modelSelect.style.display = isCompat ? "none" : "";
-      if (models.length > 0) modelSelect.value = models[0].value;
+      if (selectedModel && models.some((m) => m.value === selectedModel)) modelSelect.value = selectedModel;
+      else if (models.length > 0) modelSelect.value = models[0].value;
     }
     if (modelInput) {
       modelInput.style.display = isCompat ? "" : "none";
-      if (prov) modelInput.value = prov.defaultModel;
+      modelInput.value = selectedModel ?? prov?.defaultModel ?? "";
     }
+    if (baseUrlInput && selectedModel === undefined && prov) {
+      baseUrlInput.value = prov.defaultBaseUrl;
+    }
+  }
 
-    const baseUrlInput = modalEl?.querySelector<HTMLInputElement>("#ai-base-url");
-    if (baseUrlInput && prov) baseUrlInput.value = prov.defaultBaseUrl;
+  providerSelect?.addEventListener("change", () => {
+    syncProviderModels(providerSelect.value);
   });
 
-  // ── Temperature slider ──────────────────────────────────────────────────
-  const tempSlider = modalEl.querySelector<HTMLInputElement>("#ai-temperature");
-  const tempVal = modalEl.querySelector("#ai-temp-val");
   tempSlider?.addEventListener("input", () => {
     if (tempVal) tempVal.textContent = tempSlider.value;
   });
 
-  // ── Toggle API key visibility ───────────────────────────────────────────
   const toggleBtn = modalEl.querySelector("#ai-toggle-key");
   toggleBtn?.addEventListener("click", (e) => {
     e.preventDefault();
     if (!keyInput) return;
     const isPassword = keyInput.type === "password";
     keyInput.type = isPassword ? "text" : "password";
-    toggleBtn.textContent = isPassword ? "隐藏" : "显示";
+    toggleBtn.innerHTML = isPassword ? icons.eyeOff(15) : icons.eye(15);
   });
 
-  // ── Profile select: offline or auto-activate ────────────────────────────
   const profileSelect = modalEl.querySelector<HTMLSelectElement>("#ai-profile-select");
   profileSelect?.addEventListener("change", async () => {
     const pid = profileSelect.value;
     const detailPanel = modalEl?.querySelector<HTMLDivElement>("#ai-profile-detail-panel");
     if (detailPanel) detailPanel.style.display = "none";
+    const delBtn = modalEl?.querySelector<HTMLButtonElement>("#ai-profile-delete");
+    const detailBtn = modalEl?.querySelector<HTMLButtonElement>("#ai-profile-detail");
+    const nameInput = modalEl?.querySelector<HTMLInputElement>("#ai-profile-name");
 
     if (pid === "offline") {
       editingProfileId = null;
@@ -276,67 +314,58 @@ function wireModalEvents(providers: ProviderInfo[], profiles: AIProfileSummary[]
         state.aiModel = "";
         state.aiProvider = "";
         state.aiEnabled = false;
-        const btn = document.querySelector<HTMLSpanElement>("#open-ai-settings .nav-action-text");
-        if (btn) btn.textContent = "模型";
+        syncNavAIButton(false, "");
         showToast("已切换为离线模式", "success");
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err), "danger");
       }
-      // Disable edit buttons
-      const delBtn = modalEl?.querySelector<HTMLButtonElement>("#ai-profile-delete");
-      const detailBtn = modalEl?.querySelector<HTMLButtonElement>("#ai-profile-detail");
       if (delBtn) delBtn.disabled = true;
       if (detailBtn) detailBtn.disabled = true;
-      // Clear form
-      const nameInput = modalEl?.querySelector<HTMLInputElement>("#ai-profile-name");
       if (nameInput) nameInput.value = "";
-      if (keyInput) { keyInput.value = ""; keyInput.placeholder = "输入 API Key"; }
+      if (keyInput) {
+        keyInput.value = "";
+        keyInput.placeholder = "输入 API Key";
+      }
       return;
     }
 
     editingProfileId = pid;
-    const fullProfiles = await loadFullProfiles();
-    const profile = fullProfiles.find((p) => p.id === pid);
+    loadedProfiles = await loadFullProfiles();
+    const profile = loadedProfiles.find((p) => p.id === pid);
     if (!profile) return;
 
-    // Populate form
-    const nameInput = modalEl?.querySelector<HTMLInputElement>("#ai-profile-name");
     if (nameInput) nameInput.value = profile.name;
-    if (providerSelect) {
-      providerSelect.value = profile.provider;
-      providerSelect.dispatchEvent(new Event("change"));
+    if (providerSelect) providerSelect.value = profile.provider;
+    syncProviderModels(profile.provider, profile.model);
+    if (keyInput) {
+      keyInput.value = "";
+      keyInput.placeholder = profile.api_key ? `已设置（末位 ${profile.api_key.slice(-4)}）` : "输入 API Key";
     }
-    setTimeout(() => {
-      const ms = modalEl?.querySelector<HTMLSelectElement>("#ai-model-select");
-      const mi = modalEl?.querySelector<HTMLInputElement>("#ai-model-input");
-      if (profile.provider === "openai-compat" && mi) mi.value = profile.model;
-      else if (ms) ms.value = profile.model;
-    }, 0);
-    if (keyInput) keyInput.value = "";
-    const baseUrlInput = modalEl?.querySelector<HTMLInputElement>("#ai-base-url");
     if (baseUrlInput) baseUrlInput.value = profile.base_url;
     if (tempSlider) tempSlider.value = String(profile.temperature);
     if (tempVal) tempVal.textContent = String(profile.temperature);
-
-    // Enable buttons
-    const delBtn = modalEl?.querySelector<HTMLButtonElement>("#ai-profile-delete");
-    const detailBtn = modalEl?.querySelector<HTMLButtonElement>("#ai-profile-detail");
     if (delBtn) delBtn.disabled = false;
     if (detailBtn) detailBtn.disabled = false;
 
-    // Auto-activate
     try {
       await activateProfile(pid);
       await refreshAIState();
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   });
 
-  // ── New profile ─────────────────────────────────────────────────────────
   modalEl.querySelector("#ai-profile-new")?.addEventListener("click", () => {
     editingProfileId = null;
     const nameInput = modalEl?.querySelector<HTMLInputElement>("#ai-profile-name");
-    if (nameInput) nameInput.value = "";
-    if (keyInput) { keyInput.value = ""; keyInput.placeholder = "输入 API Key"; }
+    if (nameInput) {
+      nameInput.value = "";
+      nameInput.focus();
+    }
+    if (keyInput) {
+      keyInput.value = "";
+      keyInput.placeholder = "输入 API Key";
+    }
     const delBtn = modalEl?.querySelector<HTMLButtonElement>("#ai-profile-delete");
     const detailBtn = modalEl?.querySelector<HTMLButtonElement>("#ai-profile-detail");
     if (delBtn) delBtn.disabled = true;
@@ -346,20 +375,19 @@ function wireModalEvents(providers: ProviderInfo[], profiles: AIProfileSummary[]
     if (detailPanel) detailPanel.style.display = "none";
   });
 
-  // ── Delete profile ──────────────────────────────────────────────────────
   modalEl.querySelector("#ai-profile-delete")?.addEventListener("click", async () => {
     if (!editingProfileId) return;
     if (!confirm("确定删除此配置？")) return;
     try {
       await deleteProfile(editingProfileId);
       showToast("配置已删除", "success");
+      await refreshAIState();
       await reloadModal();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "danger");
     }
   });
 
-  // ── Detail toggle ───────────────────────────────────────────────────────
   modalEl.querySelector("#ai-profile-detail")?.addEventListener("click", () => {
     if (!editingProfileId) return;
     const panel = modalEl?.querySelector<HTMLDivElement>("#ai-profile-detail-panel");
@@ -371,7 +399,7 @@ function wireModalEvents(providers: ProviderInfo[], profiles: AIProfileSummary[]
     const profile = loadedProfiles.find((p) => p.id === editingProfileId);
     if (!profile) return;
     const maskedKey = profile.api_key
-      ? profile.api_key.slice(0, 3) + "***" + profile.api_key.slice(-4)
+      ? `${profile.api_key.slice(0, 3)}***${profile.api_key.slice(-4)}`
       : "未设置";
     panel.innerHTML = `
       <div class="ai-detail-row"><span class="ai-detail-label">名称</span><span>${escapeHtml(profile.name)}</span></div>
@@ -380,15 +408,13 @@ function wireModalEvents(providers: ProviderInfo[], profiles: AIProfileSummary[]
       <div class="ai-detail-row"><span class="ai-detail-label">API Key</span><span class="ai-detail-mono">${escapeHtml(maskedKey)}</span></div>
       <div class="ai-detail-row"><span class="ai-detail-label">Base URL</span><span class="ai-detail-mono">${escapeHtml(profile.base_url || "默认")}</span></div>
       <div class="ai-detail-row"><span class="ai-detail-label">Temperature</span><span>${profile.temperature}</span></div>
-      <div class="ai-detail-row"><span class="ai-detail-label">Max Tokens</span><span>${profile.max_tokens}</span></div>
     `;
     panel.style.display = "";
   });
 
-  // ── Test connection ─────────────────────────────────────────────────────
   modalEl.querySelector("#ai-test-connection")?.addEventListener("click", async () => {
     const resultEl = modalEl?.querySelector("#ai-test-result");
-    if (resultEl) resultEl.innerHTML = '<div class="ai-testing">测试中...</div>';
+    if (resultEl) resultEl.innerHTML = '<div class="ai-testing">正在测试连接...</div>';
     try {
       const cfg = collectConfig();
       if (!cfg.api_key) {
@@ -404,25 +430,23 @@ function wireModalEvents(providers: ProviderInfo[], profiles: AIProfileSummary[]
         temperature: (cfg.temperature as number) || 0.3,
       });
       if (result.success) {
-        showToast(`连接成功 (${result.latency_ms}ms)`, "success");
-        if (resultEl) resultEl.innerHTML = `<div class="ai-test-ok">连接正常 — ${escapeHtml(result.reply || "ok")} (${result.latency_ms}ms)</div>`;
+        showToast(`连接成功（${result.latency_ms}ms）`, "success");
+        if (resultEl) resultEl.innerHTML = `<div class="ai-test-ok">连接正常 · ${escapeHtml(result.reply || "ok")}（${result.latency_ms}ms）</div>`;
       } else {
-        showToast(`连接失败: ${result.error}`, "danger");
+        showToast(`连接失败：${result.error}`, "danger");
         if (resultEl) resultEl.innerHTML = `<div class="ai-test-fail">${escapeHtml(result.error || "未知错误")}</div>`;
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      showToast(`测试失败: ${msg}`, "danger");
+      showToast(`测试失败：${msg}`, "danger");
       if (resultEl) resultEl.innerHTML = `<div class="ai-test-fail">${escapeHtml(msg)}</div>`;
     }
   });
 
-  // ── Save profile ────────────────────────────────────────────────────────
   modalEl.querySelector("#ai-save-config")?.addEventListener("click", async () => {
     try {
       const cfg = collectConfig();
       const name = modalEl?.querySelector<HTMLInputElement>("#ai-profile-name")?.value?.trim();
-
       if (editingProfileId) {
         const patch: Record<string, unknown> = { ...cfg };
         if (name) patch.name = name;
@@ -453,15 +477,14 @@ function wireModalEvents(providers: ProviderInfo[], profiles: AIProfileSummary[]
     }
   });
 
-  // ── Reset ───────────────────────────────────────────────────────────────
   modalEl.querySelector("#ai-reset-config")?.addEventListener("click", async () => {
+    if (!confirm("确定重置 AI 配置为默认状态？")) return;
     try {
       await resetAIConfig();
       state.aiModel = "";
       state.aiProvider = "";
       state.aiEnabled = false;
-      const btn = document.querySelector<HTMLSpanElement>("#open-ai-settings .nav-action-text");
-      if (btn) btn.textContent = "模型";
+      syncNavAIButton(false, "");
       showToast("已重置为默认配置", "success");
       closeModal();
     } catch (err) {
@@ -470,19 +493,16 @@ function wireModalEvents(providers: ProviderInfo[], profiles: AIProfileSummary[]
   });
 }
 
-// ── Collect form data ──────────────────────────────────────────────────────
-
 function collectConfig(): Record<string, unknown> {
   if (!modalEl) return {};
   const provider = modalEl.querySelector<HTMLSelectElement>("#ai-provider")?.value || "openai";
   const modelSelect = modalEl.querySelector<HTMLSelectElement>("#ai-model-select");
   const modelInput = modalEl.querySelector<HTMLInputElement>("#ai-model-input");
-  const model = provider === "openai-compat" ? (modelInput?.value || "") : (modelSelect?.value || "");
+  const model = provider === "openai-compat" ? modelInput?.value || "" : modelSelect?.value || "";
   let api_key = modalEl.querySelector<HTMLInputElement>("#ai-api-key")?.value || "";
   const base_url = modalEl.querySelector<HTMLInputElement>("#ai-base-url")?.value || "";
   const temperature = parseFloat(modalEl.querySelector<HTMLInputElement>("#ai-temperature")?.value || "0.3");
 
-  // Fall back to saved profile key if input is empty
   if (!api_key && editingProfileId) {
     const saved = loadedProfiles.find((p) => p.id === editingProfileId);
     if (saved?.api_key) api_key = saved.api_key;

@@ -7,7 +7,7 @@ const SEARCH_SYSTEM_PROMPT = `你是一个药品搜索助手。用户会用自�
 {
   "q": "关键词（用于文本匹配，可以是药名、症状、适应症关键词等）",
   "system": "药物体系（可选）",
-  "primaryCategory": "一级分类（可选）",
+  "primaryCategories": ["一级分类数组（必须填写，包含所有相关分类）"],
   "secondaryCategory": "二级分类（可选）",
   "route": "给药途径（可选）",
   "dosageForm": "剂型（可选）",
@@ -22,33 +22,43 @@ const SEARCH_SYSTEM_PROMPT = `你是一个药品搜索助手。用户会用自�
 - medical_nutrition_and_solutions (医用营养及溶液)
 - diagnostic_agents (诊断用药物)
 
-一级分类(primaryCategory)可选值：
-anti_infective (抗感染), antiparasitic (抗寄生虫), cardiovascular (心血管), blood_and_coagulation (血液及造血), digestive_and_metabolism (消化及代谢), respiratory (呼吸系统), nervous_system_and_psychiatry (神经系统及精神), endocrine_and_metabolism (内分泌及代谢), musculoskeletal_and_anti_inflammatory (肌肉骨骼及抗炎), genitourinary_and_sex_hormones (泌尿生殖及性激素), dermatological (皮肤), sensory_organs (感觉器官), antineoplastic_and_immunomodulating (抗肿瘤及免疫调节), anesthesia_and_perioperative (麻醉及围手术期), emergency_and_critical_care (急救及重症), nutrition_electrolytes_and_vitamins (营养电解质维生素), diagnostic_and_contrast_agents (诊断及造影剂)
+一级分类(primaryCategories)可选值及典型关键词映射：
+- anti_infective (抗感染) → 发热、发烧、感染、炎症、细菌、头孢、抗生素、消炎、脓肿
+- antiparasitic (抗寄生虫) → 寄生虫、蛔虫、绦虫
+- cardiovascular (心血管) → 高血压、心脏病、冠心病、心衰、心绞痛、降压、血脂
+- blood_and_coagulation (血液及造血) → 贫血、出血、凝血、白细胞、血小板
+- digestive_and_metabolism (消化及代谢) → 腹泻、胃痛、消化、呕吐、肝病、肠炎、胃酸
+- respiratory (呼吸系统) → 咳嗽、哮喘、呼吸道、鼻塞、支气管炎、肺炎、祛痰
+- nervous_system_and_psychiatry (神经系统及精神) → 头痛、失眠、焦虑、癫痫、镇痛、麻醉
+- endocrine_and_metabolism (内分泌及代谢) → 糖尿病、甲亢、骨质疏松、骨折、激素、降糖
+- musculoskeletal_and_anti_inflammatory (肌肉骨骼及抗炎) → 关节炎、关节痛、腰痛、肌肉痛、风湿、骨病、镇痛、抗炎
+- genitourinary_and_sex_hormones (泌尿生殖及性激素) → 尿路感染、肾病、前列腺、性激素、避孕
+- dermatological (皮肤) → 皮疹、湿疹、瘙痒、皮肤感染、痤疮
+- sensory_organs (感觉器官) → 眼科、耳科、眼部感染、青光眼
+- antineoplastic_and_immunomodulating (抗肿瘤及免疫调节) → 肿瘤、癌症、化疗、免疫抑制、白血病、淋巴瘤、肝癌、肺癌、骨转移、骨痛、骨肿瘤
+- anesthesia_and_perioperative (麻醉及围手术期) → 麻醉、术后镇痛
+- emergency_and_critical_care (急救及重症) → 休克、急救、心肺复苏
+- nutrition_electrolytes_and_vitamins (营养电解质维生素) → 营养、电解质、维生素、补液
+- diagnostic_and_contrast_agents (诊断及造影剂) → 造影、诊断
 
 给药途径(route)可选值：oral (口服), intravenous (静脉), intramuscular (肌肉), subcutaneous (皮下), topical (外用), ophthalmic (眼用), otic (耳用), nasal (鼻用), inhalation (吸入), rectal (直肠), vaginal (阴道)
 
 剂型(dosageForm)可选值：tablet (片剂), capsule (胶囊), granule (颗粒), powder (粉), oral_solution (口服液), syrup (糖浆), injection (注射), infusion (输液), cream (乳膏), ointment (软膏), gel (凝胶), patch (贴剂), eye_drop (滴眼), ear_drop (滴耳), nasal_spray (鼻喷), inhalation (吸入), suppository (栓剂)
 
-规则：
-1. 理解用户的搜索意图，转换为最匹配的搜索参数
-2. q 字段用于文本匹配，应该包含最相关的关键词（药名、适应症中的具体疾病名称等）
-3. 优先使用 primaryCategory 分类字段来缩小范围，这比 q 更可靠
-4. 常见症状到分类的映射：
-   - 发热/发烧/感染 → primaryCategory=anti_infective（抗感染）
-   - 咳嗽/哮喘/呼吸道 → primaryCategory=respiratory（呼吸系统）
-   - 腹泻/胃痛/消化 → primaryCategory=digestive_and_metabolism（消化及代谢）
-   - 高血压/心脏病 → primaryCategory=cardiovascular（心血管）
-   - 骨质疏松/骨折/关节 → primaryCategory=musculoskeletal_and_anti_inflammatory（肌肉骨骼及抗炎）
-   - 糖尿病/甲亢 → primaryCategory=endocrine_and_metabolism（内分泌及代谢）
-   - 肿瘤/癌症 → primaryCategory=antineoplastic_and_immunomodulating（抗肿瘤及免疫调节）
-5. 如果用户描述不明确，只填写你能确定的字段
+核心规则（必须严格遵守）：
+1. primaryCategories 是最重要的字段，必须填写。包含所有相关的分类（数组），即使用户没有明确说出症状，也要根据语义推断
+2. 当一个症状可能涉及多个分类时，必须在 primaryCategories 中列出所有相关分类。例如"骨转移"涉及 endocrine_and_metabolism（骨质疏松类药物）和 antineoplastic_and_immunomodulating（抗肿瘤类药物）
+3. q 字段应填写可能出现在药物说明书中的具体关键词。"骨转移"应写"骨质疏松"或"骨折"，因为这是药物实际的适应症用词
+4. 同时提供 primaryCategories + q 双重匹配最可靠。q 用于辅助，primaryCategories 用于主要过滤
+5. 当用户描述一个症状，同时提供 primaryCategories 和可能出现在药物描述中的相关关键词作为 q
 6. explanation 用中文简要说明你的理解
 7. 只输出 JSON，不要包含其他文本`;
 
-interface AISearchResult {
+export interface AISearchResult {
   q?: string;
   system?: string;
   primaryCategory?: string;
+  primaryCategories?: string[];
   secondaryCategory?: string;
   route?: string;
   dosageForm?: string;
@@ -88,33 +98,58 @@ export async function aiSearchDrugs(
 
   const parsed = safeParseJSON(response);
 
+  // Parse primaryCategories: support both primaryCategory (string) and primaryCategories (string[])
+  const categories: string[] = [];
+  if (parsed.primaryCategory) categories.push(String(parsed.primaryCategory));
+  if (Array.isArray(parsed.primaryCategories)) {
+    for (const c of parsed.primaryCategories) {
+      if (c) categories.push(String(c));
+    }
+  }
+  const uniqueCategories = [...new Set(categories)];
+
   const params: AISearchResult = {
     q: parsed.q ? String(parsed.q) : undefined,
     system: parsed.system ? String(parsed.system) : undefined,
-    primaryCategory: parsed.primaryCategory ? String(parsed.primaryCategory) : undefined,
+    primaryCategories: uniqueCategories.length > 0 ? uniqueCategories : undefined,
     secondaryCategory: parsed.secondaryCategory ? String(parsed.secondaryCategory) : undefined,
     route: parsed.route ? String(parsed.route) : undefined,
     dosageForm: parsed.dosageForm ? String(parsed.dosageForm) : undefined,
     explanation: String(parsed.explanation || ""),
   };
 
-  // Filter drug index based on AI-generated params
+  const results = filterDrugsByParams(drugIndex, params);
+
+  return { params, results, explanation: params.explanation };
+}
+
+export function filterDrugsByParams(
+  drugIndex: DrugIndexItem[],
+  params: AISearchResult,
+): DrugIndexItem[] {
   const q = params.q?.toLowerCase() || "";
-  const hasCategoryFilter = !!(params.system || params.primaryCategory || params.secondaryCategory || params.route || params.dosageForm);
-  const results = drugIndex.filter((item) => {
+  const categories = params.primaryCategories || (params.primaryCategory ? [params.primaryCategory] : []);
+  const hasCategoryFilter = !!(params.system || categories.length > 0 || params.secondaryCategory || params.route || params.dosageForm);
+
+  // Tokenize q for fuzzy matching: split by common delimiters, filter short tokens
+  const qTokens = q.split(/[\s,，、/]+/).filter((t) => t.length >= 2);
+
+  function textMatch(item: DrugIndexItem): boolean {
+    if (!q) return true;
+    const haystack = `${item.id} ${item.generic_cn} ${item.generic_en || ""} ${item.searchable_text}`.toLowerCase();
+    if (haystack.includes(q)) return true;
+    return qTokens.some((t) => haystack.includes(t));
+  }
+
+  return drugIndex.filter((item) => {
     if (item.review_status !== "approved") return false;
-    // Text match: check q against searchable_text, id, generic_cn
-    const textMatch = q && (item.searchable_text.includes(q) || item.id.toLowerCase().includes(q) || item.generic_cn.toLowerCase().includes(q));
-    // If only q provided (no category filters), require text match
-    if (!hasCategoryFilter && q && !textMatch) return false;
-    // If category filters present but no text match, still include (category filter is primary)
     if (params.system && item.system !== params.system) return false;
-    if (params.primaryCategory && item.primary_category !== params.primaryCategory) return false;
+    // primaryCategories: OR logic - match if item is in ANY of the listed categories
+    if (categories.length > 0 && !categories.includes(item.primary_category)) return false;
     if (params.secondaryCategory && item.secondary_category !== params.secondaryCategory) return false;
     if (params.route && !item.routes.includes(params.route)) return false;
     if (params.dosageForm && !item.dosage_forms.includes(params.dosageForm)) return false;
+    if (!hasCategoryFilter && q && !textMatch(item)) return false;
     return true;
   });
-
-  return { params, results, explanation: params.explanation };
 }

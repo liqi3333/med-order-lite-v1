@@ -1,17 +1,23 @@
-import { getDrug, getRawDrugMarkdown, searchDrugs, searchDrugsAI, type AISearchResponse } from "../api/drug-api.js";
-import { rebuildIndexes } from "../api/system-api.js";
+import { getDrug, getRawDrugMarkdown, searchDrugs, searchDrugsAI } from "../api/drug-api.js";
 import {
   renderDrugCard,
+  categoryLabel,
   dosageFormLabel,
   riskTagLabel,
   routeLabel,
+  systemLabel,
 } from "../components/drug-card.js";
 import { renderError, renderShell } from "../components/shell.js";
 import { state } from "../state.js";
 import { DrugFilter, DrugIndexItem } from "../types/drug.js";
 import { escapeHtml, optionHtml, qs, valueOf } from "../utils/html.js";
+import { icons } from "../utils/icons.js";
 import { showToast } from "../utils/toast.js";
 
+type SearchMode = "keyword" | "ai";
+
+let searchMode: SearchMode = "keyword";
+let filtersOpen = false;
 let filters: DrugFilter = {
   q: "",
   system: "",
@@ -20,11 +26,12 @@ let filters: DrugFilter = {
   route: "",
   dosageForm: "",
 };
-
+let aiQuery = "";
 let currentItems: DrugIndexItem[] = [];
 let hasSearched = false;
 let aiSearchExplanation = "";
 let aiSearchParams = "";
+let aiSearchTimeMs = 0;
 
 function categoriesForSystem(system: string) {
   return (state.taxonomies?.drugCategories.categories || [])
@@ -34,15 +41,27 @@ function categoriesForSystem(system: string) {
 
 function childrenForCategory(primary: string) {
   return (
-    state.taxonomies?.drugCategories.categories.find(
-      (cat) => cat.value === primary,
-    )?.children || []
+    state.taxonomies?.drugCategories.categories.find((cat) => cat.value === primary)?.children || []
   );
+}
+
+function activeFilterCount(): number {
+  return [
+    filters.system,
+    filters.primaryCategory,
+    filters.secondaryCategory,
+    filters.dosageForm,
+    filters.route,
+  ].filter(Boolean).length;
+}
+
+function hasAnyState(): boolean {
+  return Boolean(hasSearched || filters.q || aiQuery || activeFilterCount() > 0);
 }
 
 function readFilters(): DrugFilter {
   return {
-    q: valueOf("#drug-q"),
+    q: searchMode === "keyword" ? valueOf("#drug-search-input") : filters.q,
     system: valueOf("#drug-system"),
     primaryCategory: valueOf("#drug-primary"),
     secondaryCategory: valueOf("#drug-secondary"),
@@ -57,153 +76,268 @@ function updateSecondaryOptions(): void {
   if (!secondary) return;
   const options = childrenForCategory(primaryValue);
   const current = secondary.value;
-  const nextValue = options.some((item) => item.value === current)
-    ? current
-    : "";
+  const nextValue = options.some((item) => item.value === current) ? current : "";
   secondary.innerHTML = optionHtml(options, nextValue, "全部");
   filters.secondaryCategory = nextValue;
 }
 
-function updateResults(items: DrugIndexItem[]): void {
-  const container = qs("#drug-results");
-  if (container) {
-    container.innerHTML = items.map(renderDrugCard).join("") || "暂无匹配药物。";
+function renderResultsHtml(): string {
+  if (!hasSearched) {
+    return `<div class="empty-state">
+      <div class="empty-state-icon">${icons.search(20)}</div>
+      <div class="empty-state-title">搜索药物名称或说明书关键词</div>
+      <div class="empty-state-desc">支持通用名、商品名、别名，也可切换「AI 语义」自然语言查找</div>
+      <div style="margin-top:16px;">
+        <button id="drug-browse-all" class="btn btn-ghost btn-sm" type="button">浏览全部药物</button>
+      </div>
+    </div>`;
   }
-  const count = qs("#drug-count");
-  if (count) count.textContent = `查询结果：${items.length}`;
+  if (currentItems.length === 0) {
+    return `<div class="empty-state">
+      <div class="empty-state-icon">${icons.pill(20)}</div>
+      <div class="empty-state-title">暂无匹配药物</div>
+      <div class="empty-state-desc">试试放宽筛选条件，或更换搜索关键词</div>
+    </div>`;
+  }
+  return `<div class="grid auto">${currentItems.map(renderDrugCard).join("")}</div>`;
 }
 
-async function runSearch(): Promise<void> {
+function renderExplainHtml(): string {
+  if (searchMode === "ai" && aiSearchExplanation) {
+    return `<div class="ai-explain-box">
+      ${icons.sparkles(15)}
+      <div>
+        <span class="ai-explain-label">AI 理解：</span>${escapeHtml(aiSearchExplanation)}
+        ${aiSearchParams ? `<div class="ai-explain-params">${escapeHtml(aiSearchParams)}${aiSearchTimeMs ? ` · ${aiSearchTimeMs}ms` : ""}</div>` : aiSearchTimeMs ? `<span class="ai-explain-params" style="margin-left:6px;">${aiSearchTimeMs}ms</span>` : ""}
+      </div>
+    </div>`;
+  }
+  if (searchMode === "ai" && !state.aiEnabled) {
+    return `<div class="ai-inline-hint">
+      ${icons.info(14)}
+      <span>当前未启用 AI 模型，<button type="button" class="link-btn" id="trigger-ai-settings">点击配置</button> 后即可使用自然语言检索</span>
+    </div>`;
+  }
+  return "";
+}
+
+function syncToolbar(): void {
+  const count = activeFilterCount();
+  const toggleBtn = qs<HTMLButtonElement>("#toggle-filters");
+  if (toggleBtn) {
+    toggleBtn.classList.toggle("has-active", count > 0);
+    toggleBtn.innerHTML = `${icons.sliders(13)}筛选${count > 0 ? ` · ${count}` : ""}`;
+  }
+  const resetBtn = qs<HTMLButtonElement>("#drug-reset");
+  if (resetBtn) resetBtn.hidden = !hasAnyState();
+  const clearBtn = qs<HTMLButtonElement>("#search-clear-btn");
+  const inputVal = valueOf("#drug-search-input");
+  if (clearBtn) clearBtn.hidden = !inputVal;
+}
+
+function updateResults(items: DrugIndexItem[], labelPrefix = "匹配结果"): void {
+  const container = qs("#drug-results");
+  if (container) container.innerHTML = renderResultsHtml();
+  const countEl = qs("#drug-count");
+  if (countEl) {
+    countEl.textContent = hasSearched ? `${labelPrefix} · ${items.length}` : "";
+    countEl.hidden = !hasSearched;
+  }
+  qs("#drug-browse-all")?.addEventListener("click", () => void browseAll());
+  syncToolbar();
+}
+
+async function runKeywordSearch(allowEmpty = false): Promise<void> {
   filters = readFilters();
-  const hasAnyFilter = filters.q || filters.system || filters.primaryCategory ||
-    filters.secondaryCategory || filters.route || filters.dosageForm;
-  if (!hasAnyFilter) {
-    showToast("请输入搜索条件或选择筛选项", "warning");
+  const hasFilter = Boolean(
+    filters.q.trim() ||
+      filters.system ||
+      filters.primaryCategory ||
+      filters.secondaryCategory ||
+      filters.route ||
+      filters.dosageForm,
+  );
+  if (!hasFilter && !allowEmpty) {
+    showToast("请输入关键词或选择筛选条件", "warning");
     return;
   }
+  const container = qs("#drug-results");
+  if (container) container.innerHTML = `<div class="loading">正在检索药物...</div>`;
   try {
     const result = await searchDrugs(filters);
     state.drugs = result.items;
     currentItems = result.items;
     hasSearched = true;
-    updateResults(result.items);
+    aiSearchExplanation = "";
+    aiSearchParams = "";
+    updateResults(result.items, hasFilter ? "查询结果" : "全部药物");
   } catch (error) {
-    showToast(error instanceof Error ? error.message : String(error), "danger");
+    const msg = error instanceof Error ? error.message : String(error);
+    showToast(msg, "danger");
+    if (container) container.innerHTML = `<div class="warning-panel">${escapeHtml(msg)}</div>`;
   }
 }
 
-async function runFilterChange(): Promise<void> {
-  filters = readFilters();
+async function browseAll(): Promise<void> {
+  filters = { q: "", system: "", primaryCategory: "", secondaryCategory: "", route: "", dosageForm: "" };
+  aiQuery = "";
+  searchMode = "keyword";
+  const input = qs<HTMLInputElement>("#drug-search-input");
+  if (input) input.value = "";
+  await runKeywordSearch(true);
+}
+
+async function runAISearch(): Promise<void> {
+  aiQuery = valueOf("#drug-search-input");
+  if (!aiQuery.trim()) {
+    showToast("请输入自然语言搜索内容", "warning");
+    return;
+  }
+  const explainEl = qs("#ai-search-explain");
+  const container = qs("#drug-results");
+  if (explainEl) explainEl.innerHTML = `<div class="ai-searching">${icons.sparkles(14)}AI 正在理解检索意图...</div>`;
+  if (container) container.innerHTML = `<div class="loading">搜索中...</div>`;
   try {
-    const result = await searchDrugs(filters);
-    state.drugs = result.items;
-    currentItems = result.items;
+    const resp = await searchDrugsAI(aiQuery);
+    if (!resp.success) throw new Error(resp.error || "AI 搜索失败");
+    currentItems = resp.results || [];
     hasSearched = true;
-    updateResults(result.items);
+    aiSearchExplanation = resp.explanation || "";
+    aiSearchTimeMs = resp.parse_time_ms || 0;
+    aiSearchParams = resp.params
+      ? Object.entries(resp.params)
+          .filter(([k]) => k !== "explanation")
+          .filter(([, v]) => v)
+          .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(",") : v}`)
+          .join(", ")
+      : "";
+    if (explainEl) explainEl.innerHTML = renderExplainHtml();
+    updateResults(currentItems, "AI 匹配");
   } catch (error) {
-    showToast(error instanceof Error ? error.message : String(error), "danger");
+    const msg = error instanceof Error ? error.message : String(error);
+    showToast(msg, "danger");
+    if (explainEl) explainEl.innerHTML = `<div class="ai-explain-error">${escapeHtml(msg)}</div>`;
+    if (container) container.innerHTML = renderResultsHtml();
   }
 }
 
 export function renderDrugLibraryPage(): void {
+  const isAI = searchMode === "ai";
+  const inputValue = isAI ? aiQuery : filters.q;
+  const filterCount = activeFilterCount();
+  const placeholder = isAI
+    ? "例如：治呼吸道感染的抗生素、老人能用的降压药"
+    : "输入通用名、商品名、别名或说明书关键词";
+
   renderShell(
     `
     <section class="card">
-      <h3>药物查询</h3>
-      <p class="muted">输入药物通用名、商品名、别名或说明书关键词，快速进入详情并生成候选医嘱。</p>
-      <div class="ai-search-box" style="margin-top:14px;">
-        <div class="ai-search-row">
-          <input id="drug-ai-q" class="input" placeholder="用自然语言搜索，如：治呼吸道感染的抗生素、老人能用的降压药、发烧用什么药" />
-          <button id="drug-ai-search" class="btn btn-primary ai-search-btn">AI 搜索</button>
+      <div class="panel-head-row">
+        <div>
+          <h3 style="margin:0; font-family:var(--serif); font-size:20px;">药物查询</h3>
         </div>
-        <div id="ai-search-explain" style="margin-top:8px;"></div>
+        <div class="segmented" role="tablist" aria-label="搜索模式">
+          <button type="button" class="seg-btn ${!isAI ? "active" : ""}" data-mode="keyword" role="tab" aria-selected="${!isAI}">
+            ${icons.search(13)}关键词
+          </button>
+          <button type="button" class="seg-btn ${isAI ? "active-ai" : ""}" data-mode="ai" role="tab" aria-selected="${isAI}">
+            ${icons.sparkles(13)}AI 语义
+          </button>
+        </div>
       </div>
-      <div style="margin:12px 0; text-align:center; color:var(--ink-faint); font-size:13px;">─── 或使用高级筛选 ───</div>
-      <div class="search-box">
-        <input id="drug-q" class="input" value="${escapeHtml(filters.q)}" placeholder="搜索药物名称 / 商品名 / 说明书关键词" />
+
+      <div class="search-bar ${isAI ? "is-ai" : ""}">
+        <span class="search-lead-icon">${isAI ? icons.sparkles(17) : icons.search(17)}</span>
+        <input id="drug-search-input" value="${escapeHtml(inputValue)}" placeholder="${placeholder}" autocomplete="off" />
+        <button id="search-clear-btn" class="search-clear" type="button" title="清空" ${inputValue ? "" : "hidden"}>${icons.x(15)}</button>
+        <button id="drug-search-submit" class="btn btn-primary" type="button">${isAI ? "AI 搜索" : "搜索"}</button>
       </div>
-      <details class="advanced-panel" style="margin-top:14px;">
-        <summary>高级筛选</summary>
-        <div class="form-grid" style="margin-top:14px;">
+
+      <div id="ai-search-explain">${renderExplainHtml()}</div>
+
+      <div class="search-toolbar">
+        <div class="search-toolbar-left">
+          <button id="toggle-filters" class="filter-toggle ${filterCount > 0 ? "has-active" : ""}" type="button" ${isAI ? "hidden" : ""}>
+            ${icons.sliders(13)}筛选${filterCount > 0 ? ` · ${filterCount}` : ""}
+          </button>
+          <span id="drug-count" class="tag" ${hasSearched ? "" : "hidden"}>${hasSearched ? `${isAI ? "AI 匹配" : "查询结果"} · ${currentItems.length}` : ""}</span>
+        </div>
+        <div class="search-toolbar-right">
+          <button id="drug-reset" class="btn btn-ghost btn-sm" type="button" ${hasAnyState() ? "" : "hidden"}>${icons.rotateCcw(13)}重置</button>
+        </div>
+      </div>
+
+      <div id="filter-drawer" class="filter-drawer" ${filtersOpen && !isAI ? "" : "hidden"}>
+        <div class="form-grid three">
           <div class="form-field"><label>药物体系</label><select id="drug-system" class="select">${optionHtml(state.taxonomies?.drugCategories.systems || [], filters.system, "全部")}</select></div>
           <div class="form-field"><label>一级分类</label><select id="drug-primary" class="select">${optionHtml(categoriesForSystem(filters.system), filters.primaryCategory, "全部")}</select></div>
           <div class="form-field"><label>二级分类</label><select id="drug-secondary" class="select">${optionHtml(childrenForCategory(filters.primaryCategory), filters.secondaryCategory, "全部")}</select></div>
           <div class="form-field"><label>剂型</label><select id="drug-dosage" class="select">${optionHtml(state.taxonomies?.dosageForms || [], filters.dosageForm, "全部")}</select></div>
           <div class="form-field"><label>给药途径</label><select id="drug-route" class="select">${optionHtml(state.taxonomies?.routes || [], filters.route, "全部")}</select></div>
         </div>
-      </details>
-      <div class="actions" style="margin-top:14px;">
-        <button id="drug-search" class="btn btn-ghost">关键词搜索</button>
-        <button id="drug-reset" class="btn btn-ghost">重置</button>
-        <button id="drug-rebuild-index" class="btn btn-ghost">重建索引</button>
-        <a class="btn btn-primary" href="#/import">导入药物</a>
       </div>
     </section>
-    <section class="card" style="margin-top:16px;">
-      <div class="section-title"><h3 id="drug-count">查询结果：${currentItems.length}</h3></div>
-      <div id="drug-results" class="list">${
-        hasSearched
-          ? currentItems.map(renderDrugCard).join("") || "暂无匹配药物。"
-          : '<div class="muted" style="text-align:center; padding:40px 0;">在上方输入自然语言或关键词搜索</div>'
-      }</div>
+
+    <section id="drug-results" style="margin-top:20px;">
+      ${renderResultsHtml()}
     </section>
   `,
     "药物查询",
   );
 
-  qs("#drug-search")?.addEventListener("click", () => void runSearch());
-
-  // AI search
-  async function runAISearch(): Promise<void> {
-    const q = valueOf("#drug-ai-q");
-    if (!q.trim()) {
-      showToast("请输入搜索内容", "warning");
-      return;
-    }
-    const explainEl = qs("#ai-search-explain");
-    const resultsEl = qs("#drug-results");
-    const countEl = qs("#drug-count");
-    if (explainEl) explainEl.innerHTML = '<span class="ai-searching">AI 正在理解搜索意图...</span>';
-    if (resultsEl) resultsEl.innerHTML = '<div class="loading">搜索中...</div>';
-    try {
-      const resp = await searchDrugsAI(q);
-      if (!resp.success) throw new Error(resp.error || "AI 搜索失败");
-      currentItems = resp.results || [];
-      hasSearched = true;
-      aiSearchExplanation = resp.explanation || "";
-      aiSearchParams = resp.params
-        ? Object.entries(resp.params)
-            .filter(([k]) => k !== "explanation")
-            .filter(([, v]) => v)
-            .map(([k, v]) => `${k}=${v}`)
-            .join(", ")
-        : "";
-      if (explainEl) {
-        explainEl.innerHTML = `<div class="ai-explain-box">
-          <span class="ai-explain-label">AI 理解：</span> ${escapeHtml(aiSearchExplanation)}
-          ${aiSearchParams ? `<span class="ai-explain-params">（${escapeHtml(aiSearchParams)}）</span>` : ""}
-          <span class="muted" style="margin-left:8px;">${resp.parse_time_ms}ms</span>
-        </div>`;
-      }
-      if (countEl) countEl.textContent = `AI 搜索结果：${currentItems.length}`;
-      if (resultsEl) {
-        resultsEl.innerHTML = currentItems.map(renderDrugCard).join("") || "暂无匹配药物。";
-      }
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      showToast(msg, "danger");
-      if (explainEl) explainEl.innerHTML = `<div class="ai-explain-error">${escapeHtml(msg)}</div>`;
-      if (resultsEl) resultsEl.innerHTML = "";
-    }
-  }
-
-  qs("#drug-ai-search")?.addEventListener("click", () => void runAISearch());
-  qs<HTMLInputElement>("#drug-ai-q")?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") void runAISearch();
+  // Mode toggle
+  document.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.mode as SearchMode;
+      if (next === searchMode) return;
+      if (searchMode === "keyword") filters.q = valueOf("#drug-search-input");
+      else aiQuery = valueOf("#drug-search-input");
+      searchMode = next;
+      renderDrugLibraryPage();
+      qs<HTMLInputElement>("#drug-search-input")?.focus();
+    });
   });
 
-  qs<HTMLInputElement>("#drug-q")?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") void runSearch();
+  // Open AI settings from inline hint
+  qs("#trigger-ai-settings")?.addEventListener("click", () => {
+    qs<HTMLButtonElement>("#open-ai-settings")?.click();
+  });
+
+  // Input interactions
+  const input = qs<HTMLInputElement>("#drug-search-input");
+  input?.addEventListener("input", () => {
+    if (searchMode === "keyword") filters.q = input.value;
+    else aiQuery = input.value;
+    syncToolbar();
+  });
+  input?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      if (searchMode === "ai") void runAISearch();
+      else void runKeywordSearch();
+    }
+  });
+
+  qs("#search-clear-btn")?.addEventListener("click", () => {
+    if (input) {
+      input.value = "";
+      input.focus();
+    }
+    if (searchMode === "keyword") filters.q = "";
+    else aiQuery = "";
+    syncToolbar();
+  });
+
+  qs("#drug-search-submit")?.addEventListener("click", () => {
+    if (searchMode === "ai") void runAISearch();
+    else void runKeywordSearch();
+  });
+
+  qs("#drug-browse-all")?.addEventListener("click", () => void browseAll());
+
+  qs("#toggle-filters")?.addEventListener("click", () => {
+    filtersOpen = !filtersOpen;
+    const drawer = qs("#filter-drawer");
+    if (drawer) drawer.hidden = !filtersOpen;
   });
 
   qs("#drug-system")?.addEventListener("change", () => {
@@ -211,83 +345,50 @@ export function renderDrugLibraryPage(): void {
     filters.primaryCategory = "";
     filters.secondaryCategory = "";
     const primary = qs<HTMLSelectElement>("#drug-primary");
-    if (primary) {
-      primary.innerHTML = optionHtml(categoriesForSystem(filters.system), "", "全部");
-    }
+    if (primary) primary.innerHTML = optionHtml(categoriesForSystem(filters.system), "", "全部");
     updateSecondaryOptions();
-    void runFilterChange();
+    void runKeywordSearch(true);
   });
 
   qs("#drug-primary")?.addEventListener("change", () => {
     filters.primaryCategory = valueOf("#drug-primary");
     filters.secondaryCategory = "";
     updateSecondaryOptions();
-    void runFilterChange();
+    void runKeywordSearch(true);
   });
 
-  qs("#drug-secondary")?.addEventListener("change", () => void runFilterChange());
-  qs("#drug-dosage")?.addEventListener("change", () => void runFilterChange());
-  qs("#drug-route")?.addEventListener("change", () => void runFilterChange());
+  qs("#drug-secondary")?.addEventListener("change", () => void runKeywordSearch(true));
+  qs("#drug-dosage")?.addEventListener("change", () => void runKeywordSearch(true));
+  qs("#drug-route")?.addEventListener("change", () => void runKeywordSearch(true));
 
-  qs("#drug-reset")?.addEventListener("click", async () => {
-    filters = {
-      q: "",
-      system: "",
-      primaryCategory: "",
-      secondaryCategory: "",
-      route: "",
-      dosageForm: "",
-    };
+  qs("#drug-reset")?.addEventListener("click", () => {
+    filters = { q: "", system: "", primaryCategory: "", secondaryCategory: "", route: "", dosageForm: "" };
+    aiQuery = "";
     currentItems = [];
     hasSearched = false;
+    aiSearchExplanation = "";
+    aiSearchParams = "";
+    aiSearchTimeMs = 0;
+    filtersOpen = false;
     renderDrugLibraryPage();
   });
-
-  qs("#drug-rebuild-index")?.addEventListener("click", async () => {
-    const btn = qs<HTMLButtonElement>("#drug-rebuild-index");
-    const originalText = btn?.textContent;
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "重建中...";
-    }
-    try {
-      const result = await rebuildIndexes();
-      showToast(`索引重建完成，共 ${result.drugs} 个药物`, "success");
-      if (btn) btn.textContent = "索引已重建";
-      setTimeout(() => {
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = originalText || "重建索引";
-        }
-      }, 2000);
-    } catch (error) {
-      showToast(
-        error instanceof Error ? error.message : String(error),
-        "danger",
-      );
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = originalText || "重建索引";
-      }
-    }
-  });
 }
 
-function labelBlock(
-  title: string,
-  value?: string,
-  tone: "default" | "warning" | "danger" = "default",
-): string {
-  const tag = tone === "default" ? "tag" : `tag ${tone}`;
-  return `<div style="margin-bottom:14px;"><span class="${tag}">${escapeHtml(title)}</span><div class="item" style="margin-top:8px;white-space:pre-wrap;">${escapeHtml(value || "暂无结构化内容。")}</div></div>`;
+function labelBlock(title: string, value?: string, isDanger = false): string {
+  const text = (value || "").trim();
+  if (!text) return "";
+  return `<div class="label-section ${isDanger ? "is-danger" : ""}">
+    <div class="label-section-head">
+      <span class="tag ${isDanger ? "danger" : ""}">${escapeHtml(title)}</span>
+    </div>
+    <div class="label-section-body">${escapeHtml(text)}</div>
+  </div>`;
 }
 
-function specialPopulationHtml(
-  value?: Record<string, string | undefined>,
-): string {
+function specialPopulationHtml(value?: Record<string, string | undefined>): string {
   const labels: Record<string, string> = {
-    pregnancy: "孕妇及哺乳期妇女用药",
-    lactation: "哺乳期妇女用药",
+    pregnancy: "孕妇用药",
+    lactation: "哺乳期用药",
     pediatric: "儿童用药",
     geriatric: "老年用药",
     renal_impairment: "肾功能不全",
@@ -295,14 +396,22 @@ function specialPopulationHtml(
     driving_or_machines: "驾驶与机械操作",
   };
   const entries = Object.entries(labels)
-    .map(([key, label]) => ({ label, text: value?.[key] || "" }))
+    .map(([key, label]) => ({ label, text: (value?.[key] || "").trim() }))
     .filter((item) => item.text);
-  if (!entries.length) return '<div class="card"><p>暂无特殊人群信息</p></div>';
-  return `<div class="grid two">${entries.map((item) => `
-    <div class="card">
-      <div style="font-size: 12px; font-weight: 600; color: var(--ink-faint); margin-bottom: 6px;">${escapeHtml(item.label)}</div>
-      <p>${escapeHtml(item.text)}</p>
-    </div>`).join("")}</div>`;
+  if (!entries.length) return "";
+  return `<section class="card">
+    <h3>特殊人群用药</h3>
+    <div class="grid two">
+      ${entries
+        .map(
+          (item) => `<div class="card flat">
+            <div class="meta-label" style="margin-bottom:6px; font-weight:600;">${escapeHtml(item.label)}</div>
+            <p class="small" style="white-space:pre-wrap; margin:0;">${escapeHtml(item.text)}</p>
+          </div>`,
+        )
+        .join("")}
+    </div>
+  </section>`;
 }
 
 export async function renderDrugDetailPage(id: string): Promise<void> {
@@ -311,77 +420,98 @@ export async function renderDrugDetailPage(id: string): Promise<void> {
     const detail = await getDrug(id);
     const fm = detail.frontmatter;
     const label = detail.label;
+    const subtitle = [fm.names.generic_en, ...(fm.names.brand_names || []), ...(fm.names.aliases || [])]
+      .filter(Boolean)
+      .join(" / ");
+    const encodedId = encodeURIComponent(fm.id);
 
-    renderShell(`
-      <div class="grid two">
-        <div class="card">
-          <h3>基础信息</h3>
-          <table class="data-table">
-            <tr><th>通用名</th><td>${escapeHtml(fm.names.generic_cn)}</td></tr>
-            <tr><th>英文名</th><td>${escapeHtml(fm.names.generic_en || "-")}</td></tr>
-            <tr><th>商品名/别名</th><td>${escapeHtml([...(fm.names.brand_names || []), ...(fm.names.aliases || [])].join(" / ") || "-")}</td></tr>
-            <tr><th>药理分类</th><td>${escapeHtml(fm.classification.pharmacologic_class || "-")}</td></tr>
-            <tr><th>版本</th><td>v${fm.review.version}</td></tr>
-          </table>
-        </div>
-        <div class="card">
-          <h3>剂型规格</h3>
-          ${fm.forms.map((f) => `
-            <div style="padding: 10px 0; border-bottom: 1px solid var(--line);">
-              <strong>${escapeHtml(dosageFormLabel(f.dosage_form))}</strong>
-              <span style="color: var(--ink-faint); margin-left: 8px;">${escapeHtml(f.strength || "未填规格")} · ${escapeHtml(routeLabel(f.route))}</span>
-            </div>`).join("")}
-          <h3 style="margin-top: 16px;">风险标签</h3>
-          <div class="tag-row">
-            ${fm.risk_tags.map((x) => `<span class="tag warning">${escapeHtml(riskTagLabel(x))}</span>`).join("") || '<span class="tag">无</span>'}
+    const coreBlocks = [
+      labelBlock("适应症", label.indications as string),
+      labelBlock("用法用量", label.dosage as string),
+      labelBlock("禁忌", label.contraindications as string, true),
+    ].filter(Boolean).join("");
+
+    const safetyBlocks = [
+      labelBlock("注意事项", label.precautions as string),
+      labelBlock("不良反应", label.adverse_reactions as string),
+      labelBlock("药物相互作用", label.interactions as string),
+    ].filter(Boolean).join("");
+
+    const formsText = fm.forms
+      .map((f) => `${dosageFormLabel(f.dosage_form)}${f.strength ? ` · ${f.strength}` : ""}（${routeLabel(f.route)}）`)
+      .join("；");
+
+    renderShell(
+      `
+      <a class="back-link" href="#/drugs">${icons.arrowLeft(14)}返回药物查询</a>
+
+      <div class="stack">
+        <section class="card">
+          <div class="detail-hero">
+            <div style="min-width:0;">
+              <h1 class="detail-title">${escapeHtml(fm.names.generic_cn)}</h1>
+              ${subtitle ? `<div class="detail-subtitle">${escapeHtml(subtitle)}</div>` : ""}
+              <div class="tag-row" style="margin-top:10px;">
+                <span class="tag">${escapeHtml(systemLabel(fm.classification.system))}</span>
+                <span class="tag">${escapeHtml(categoryLabel(fm.classification.primary_category))}</span>
+                <span class="tag secondary">v${fm.review.version}</span>
+                ${fm.risk_tags.map((x) => `<span class="tag warning">${icons.alertTriangle(11)}${escapeHtml(riskTagLabel(x))}</span>`).join("")}
+              </div>
+            </div>
+            <div class="actions">
+              <a href="#/import?edit=${encodedId}" class="btn btn-ghost">${icons.edit(14)}修改维护</a>
+              <a href="#/orders?drug=${encodedId}" class="btn btn-primary">${icons.clipboard(14)}生成候选医嘱</a>
+            </div>
           </div>
-        </div>
-      </div>
 
-      <div class="grid two" style="margin-top: 16px;">
-        <div class="card">
-          <h3>说明书核心</h3>
-          ${labelBlock("适应症", label.indications as string)}
-          ${labelBlock("用法用量", label.dosage as string)}
-          ${labelBlock("禁忌", label.contraindications as string)}
-        </div>
-        <div class="card">
-          <h3>安全信息</h3>
-          ${labelBlock("注意事项", label.precautions as string)}
-          ${labelBlock("不良反应", label.adverse_reactions as string)}
-          ${labelBlock("相互作用", label.interactions as string)}
-        </div>
-      </div>
+          <div class="detail-meta-grid">
+            <div class="meta-item">
+              <span class="meta-label">剂型与规格</span>
+              <span class="meta-value">${escapeHtml(formsText || "-")}</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">药理分类</span>
+              <span class="meta-value">${escapeHtml(fm.classification.pharmacologic_class || "-")}</span>
+            </div>
+          </div>
+        </section>
 
-      <div style="margin-top: 16px;">
-        <h3 style="margin-bottom: 12px;">特殊人群</h3>
+        <div class="grid two">
+          <section class="card">
+            <h3>说明书核心</h3>
+            ${coreBlocks || '<p class="muted small">暂无结构化核心内容。</p>'}
+          </section>
+          <section class="card">
+            <h3>安全信息</h3>
+            ${safetyBlocks || '<p class="muted small">暂无结构化安全信息。</p>'}
+          </section>
+        </div>
+
         ${specialPopulationHtml(label.special_populations)}
-      </div>
 
-      <div class="card" style="margin-top: 16px;">
-        <h3>操作</h3>
-        <p>基于当前药物说明书生成候选医嘱模板。</p>
-        <div class="actions" style="margin-top: 12px;">
-          <a href="#/orders?drug=${encodeURIComponent(fm.id)}" class="btn btn-primary">生成候选医嘱</a>
-          <a href="#/import?edit=${encodeURIComponent(fm.id)}" class="btn btn-ghost">修改维护</a>
-        </div>
-        <details class="advanced-panel" style="margin-top: 16px;">
-          <summary>查看原始 Markdown</summary>
-          <div style="margin-top: 12px;">
-            <button class="btn btn-ghost" id="raw-md">读取原始内容</button>
-            <div id="raw-output" style="margin-top: 12px;"></div>
-          </div>
-        </details>
+        <section class="card tight">
+          <details class="advanced-panel" id="raw-md-panel">
+            <summary>查看原始 drug.md</summary>
+            <div id="raw-output" style="margin-top:12px;"></div>
+          </details>
+        </section>
       </div>
-    `, fm.names.generic_cn);
+    `,
+      fm.names.generic_cn,
+    );
 
-    qs("#raw-md")?.addEventListener("click", async () => {
+    let rawLoaded = false;
+    qs("#raw-md-panel")?.addEventListener("toggle", async (e) => {
+      const details = e.currentTarget as HTMLDetailsElement;
+      if (!details.open || rawLoaded) return;
+      const out = qs("#raw-output");
+      if (out) out.innerHTML = `<div class="loading">正在读取原始内容...</div>`;
       try {
         const raw = await getRawDrugMarkdown(id);
-        const out = qs("#raw-output");
-        if (out) out.innerHTML = `<pre class="order-output">${escapeHtml(raw)}</pre>`;
-      } catch (e) {
-        showToast(e instanceof Error ? e.message : String(e), "danger");
+        rawLoaded = true;
+        if (out) out.innerHTML = `<pre class="order-output mono" style="font-size:12.5px;">${escapeHtml(raw)}</pre>`;
+      } catch (err) {
+        if (out) out.innerHTML = `<div class="warning-panel">${escapeHtml(err instanceof Error ? err.message : String(err))}</div>`;
       }
     });
   } catch (error) {

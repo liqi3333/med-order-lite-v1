@@ -19,6 +19,7 @@ export interface AISearchResponse {
     q?: string;
     system?: string;
     primaryCategory?: string;
+    primaryCategories?: string[];
     secondaryCategory?: string;
     route?: string;
     dosageForm?: string;
